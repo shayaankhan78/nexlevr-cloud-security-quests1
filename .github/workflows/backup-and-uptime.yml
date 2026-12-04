@@ -1,0 +1,52 @@
+name: Automated Backups & Uptime Alert
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  scheduled-backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create timestamped backup archive
+        run: |
+          mkdir -p backups
+          tar -czf backups/site-backup-$(date +%Y-%m-%d-%H%M).tar.gz index.html quest-1-hosting-plan.md README.md
+
+      - name: Upload backup snapshot artifact (30-day retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-backup-${{ github.run_number }}
+          path: backups/*.tar.gz
+          retention-days: 30
+
+  uptime-monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check live site HTTP status
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://shayaankhan78.github.io/nexlevr-cloud-security-quests1/)
+          if [ "$STATUS" -ne 200 ]; then
+            echo "Site health check failed with HTTP $STATUS"
+            exit 1
+          fi
+
+      - name: Trigger GitHub Issue alert on downtime
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: '🚨 Uptime Alert: Production Site Unreachable',
+              body: `Automated health check failed for https://shayaankhan78.github.io/nexlevr-cloud-security-quests1/ during workflow run #${context.runNumber}.`
+            });
